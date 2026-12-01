@@ -1,12 +1,21 @@
 "use client";
 
-import { useState, useRef, useEffect } from "react";
-import { Search, MapPin, Briefcase, ChevronDown, Zap } from "lucide-react";
-import { INDUSTRY_OPTIONS } from "@/lib/providers/industryTags";
+import { useEffect, useId, useRef, useState } from "react";
+import { Search, MapPin, FlaskConical } from "lucide-react";
 import clsx from "clsx";
 
+interface PlaceSuggestion {
+  id: string;
+  name: string;
+  detail: string;
+  label: string;
+}
+
+const SUGGEST_DEBOUNCE_MS = 200;
+const MIN_QUERY_LENGTH = 2;
+
 interface SearchBarProps {
-  onSearch: (city: string, industry: string, mock: boolean) => void;
+  onSearch: (city: string, mock: boolean) => void;
   loading: boolean;
   mockMode: boolean;
   onToggleMock: () => void;
@@ -19,191 +28,254 @@ export default function SearchBar({
   onToggleMock,
 }: SearchBarProps) {
   const [city, setCity] = useState("");
-  const [industry, setIndustry] = useState("");
-  const [dropdownOpen, setDropdownOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const dropdownRef = useRef<HTMLDivElement>(null);
-
-  const filtered = INDUSTRY_OPTIONS.filter((o) =>
-    o.toLowerCase().includes(query.toLowerCase())
-  );
+  const [suggestions, setSuggestions] = useState<PlaceSuggestion[]>([]);
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  // The query the current suggestions answer, and whether a newer one is in flight.
+  const [answered, setAnswered] = useState("");
+  const [fetching, setFetching] = useState(false);
+  // Set when the text came from picking a suggestion, so it doesn't re-query itself.
+  const skipFetch = useRef(false);
+  const listId = useId();
+  // Demo data ignores the city, so it needs no input to run.
+  const canSearch = !loading && (mockMode || city.trim().length > 0);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setDropdownOpen(false);
+    if (skipFetch.current) {
+      skipFetch.current = false;
+      setFetching(false);
+      return;
+    }
+    const q = city.trim();
+    if (q.length < MIN_QUERY_LENGTH) {
+      setSuggestions([]);
+      setAnswered("");
+      setFetching(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setFetching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q, lang: navigator.language });
+        const res = await fetch(`/api/places?${params}`, { signal: controller.signal });
+        const data = (await res.json()) as { suggestions?: PlaceSuggestion[] };
+        setSuggestions(data.suggestions ?? []);
+        setAnswered(q);
+        setActive(-1);
+        setFetching(false);
+      } catch {
+        // Aborted by a newer keystroke (which owns the spinner now), or offline.
+        if (!controller.signal.aborted) setFetching(false);
       }
+    }, SUGGEST_DEBOUNCE_MS);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
     };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, []);
+  }, [city]);
+
+  const typed = city.trim();
+  const noMatches =
+    !fetching && typed.length >= MIN_QUERY_LENGTH && answered === typed && suggestions.length === 0;
+  const showList = open && (suggestions.length > 0 || noMatches);
+
+  const choose = (s: PlaceSuggestion) => {
+    skipFetch.current = true;
+    setCity(s.label);
+    setOpen(false);
+    setActive(-1);
+    if (!loading) onSearch(s.label, mockMode);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (suggestions.length === 0) return;
+      e.preventDefault();
+      setOpen(true);
+      const step = e.key === "ArrowDown" ? 1 : -1;
+      // Cycle through -1 (the typed text) and each suggestion.
+      const slots = suggestions.length + 1;
+      setActive((i) => ((i + 1 + step + slots) % slots) - 1);
+    } else if (e.key === "Enter" && showList && active >= 0 && suggestions[active]) {
+      e.preventDefault();
+      choose(suggestions[active]);
+    } else if (e.key === "Escape" && showList) {
+      e.preventDefault();
+      setOpen(false);
+      setActive(-1);
+    }
+  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!city.trim() || !industry.trim()) return;
-    onSearch(city.trim(), industry.trim(), mockMode);
-  };
-
-  const selectIndustry = (val: string) => {
-    setIndustry(val);
-    setQuery(val);
-    setDropdownOpen(false);
+    // An empty submit puts the caret where the city goes instead of doing nothing.
+    if (!canSearch) {
+      if (!loading) inputRef.current?.focus();
+      return;
+    }
+    setOpen(false);
+    onSearch(city.trim(), mockMode);
   };
 
   return (
     <form onSubmit={handleSubmit} className="w-full">
-      <div className="flex flex-col lg:flex-row gap-3">
-        {/* City Input */}
-        <div className="flex-1 relative group">
-          <label className="block text-xs font-mono text-amber-500/70 mb-1.5 tracking-widest uppercase">
-            Target City
-          </label>
-          <div className="relative">
-            <MapPin
-              size={15}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-500/50 group-focus-within:text-amber-500 transition-colors"
-            />
-            <input
-              type="text"
-              value={city}
-              onChange={(e) => setCity(e.target.value)}
-              placeholder="Austin, TX"
-              className={clsx(
-                "w-full bg-bg-card border border-bg-border rounded-lg pl-10 pr-4 py-3",
-                "text-sm font-mono text-slate-200 placeholder-slate-600",
-                "focus:outline-none focus:border-amber-500/50 focus:ring-1 focus:ring-amber-500/20",
-                "transition-all duration-200"
-              )}
-            />
-          </div>
-        </div>
-
-        {/* Industry Input */}
-        <div className="flex-1 relative group" ref={dropdownRef}>
-          <label className="block text-xs font-mono text-amber-500/70 mb-1.5 tracking-widest uppercase">
-            Industry
-          </label>
-          <div className="relative">
-            <Briefcase
-              size={15}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-amber-500/50 group-focus-within:text-amber-500 transition-colors z-10"
-            />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => {
-                setQuery(e.target.value);
-                setIndustry(e.target.value);
-                setDropdownOpen(true);
-              }}
-              onFocus={() => setDropdownOpen(true)}
-              placeholder="Barbershop, Bakery, Plumber..."
-              className={clsx(
-                "w-full bg-bg-card border border-bg-border rounded-lg pl-10 pr-9 py-3",
-                "text-sm font-mono text-slate-200 placeholder-slate-600",
-                "focus:outline-none focus:border-amber-500/50 focus:ring-1 focus:ring-amber-500/20",
-                "transition-all duration-200"
-              )}
-            />
-            <button
-              type="button"
-              onClick={() => setDropdownOpen((v) => !v)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-amber-500 transition-colors"
-            >
-              <ChevronDown
-                size={15}
-                className={clsx(
-                  "transition-transform duration-200",
-                  dropdownOpen && "rotate-180"
-                )}
-              />
-            </button>
-
-            {/* Dropdown */}
-            {dropdownOpen && filtered.length > 0 && (
-              <div className="absolute top-full left-0 right-0 mt-1 z-50 bg-bg-card border border-bg-border rounded-lg shadow-xl overflow-hidden max-h-60 overflow-y-auto">
-                {filtered.map((opt) => (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => selectIndustry(opt)}
-                    className={clsx(
-                      "w-full text-left px-4 py-2.5 text-sm font-mono",
-                      "hover:bg-amber-500/10 hover:text-amber-400 transition-colors",
-                      industry === opt
-                        ? "text-amber-400 bg-amber-500/5"
-                        : "text-slate-400"
-                    )}
-                  >
-                    {opt}
-                  </button>
-                ))}
-              </div>
+      <label htmlFor="city" className="block text-caption text-fg-secondary mb-2">
+        City
+      </label>
+      <div className="flex flex-col sm:flex-row gap-2">
+        <div className="relative flex-1">
+          <MapPin
+            size={16}
+            strokeWidth={1.5}
+            className="absolute left-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none"
+          />
+          <input
+            id="city"
+            ref={inputRef}
+            type="text"
+            value={city}
+            onChange={(e) => {
+              setCity(e.target.value);
+              setOpen(true);
+            }}
+            onFocus={() => setOpen(true)}
+            onBlur={() => setOpen(false)}
+            onKeyDown={handleKeyDown}
+            placeholder="Austin, TX"
+            autoComplete="off"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={showList}
+            aria-controls={listId}
+            aria-activedescendant={showList && active >= 0 ? `${listId}-${active}` : undefined}
+            className={clsx(
+              "w-full h-10 bg-bg-raised border border-line rounded-lg pl-10 pr-4",
+              "text-body text-fg placeholder:text-fg-muted",
+              "hover:border-line-strong focus:outline-none focus:border-accent/60",
+              "transition-colors duration-150 ease-out"
             )}
-          </div>
+          />
+          {fetching && open && (
+            <span
+              aria-hidden
+              className="absolute right-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 border-2 border-fg-muted/30 border-t-fg-muted rounded-full animate-spin"
+            />
+          )}
+
+          {showList && (
+            <ul
+              id={listId}
+              role="listbox"
+              className="absolute z-50 left-0 right-0 top-full mt-1 py-1 bg-bg-raised border border-line-strong rounded-lg shadow-float overflow-hidden"
+            >
+              {suggestions.map((s, i) => (
+                <li
+                  key={s.id}
+                  id={`${listId}-${i}`}
+                  role="option"
+                  aria-selected={i === active}
+                  // mousedown, not click: click fires after the input's blur closes the list.
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    choose(s);
+                  }}
+                  onMouseEnter={() => setActive(i)}
+                  className={clsx(
+                    "flex items-center gap-3 px-3 py-2 cursor-pointer",
+                    i === active ? "bg-bg-hover" : ""
+                  )}
+                >
+                  <MapPin size={14} strokeWidth={1.5} className="shrink-0 text-fg-muted" />
+                  <span className="min-w-0 truncate text-body text-fg-secondary">
+                    <Highlight text={s.name} query={typed} />
+                    {s.detail && (
+                      <span className="ml-2 text-caption text-fg-muted">{s.detail}</span>
+                    )}
+                  </span>
+                </li>
+              ))}
+              {noMatches && (
+                <li role="presentation" className="px-3 py-2 text-caption text-fg-muted">
+                  No towns or cities match &ldquo;{typed}&rdquo;. You can still search it.
+                </li>
+              )}
+            </ul>
+          )}
         </div>
 
-        {/* Search Button */}
-        <div className="flex items-end gap-2">
-          <div>
-            <label className="block text-xs font-mono text-amber-500/70 mb-1.5 tracking-widest uppercase opacity-0 select-none">
-              Search
-            </label>
-            <button
-              type="submit"
-              disabled={loading || !city.trim() || !industry.trim()}
-              className={clsx(
-                "relative px-6 py-3 rounded-lg font-mono text-sm font-semibold tracking-wider uppercase",
-                "bg-amber-500 text-bg-base hover:bg-amber-400",
-                "disabled:opacity-40 disabled:cursor-not-allowed",
-                "transition-all duration-200 flex items-center gap-2.5",
-                "shadow-amber-sm hover:shadow-amber active:scale-[0.98]",
-                loading && "animate-pulse-amber"
-              )}
-            >
-              {loading ? (
-                <>
-                  <span className="inline-block w-4 h-4 border-2 border-bg-base/30 border-t-bg-base rounded-full animate-spin" />
-                  Hunting...
-                </>
-              ) : (
-                <>
-                  <Search size={15} />
-                  Hunt Leads
-                </>
-              )}
-            </button>
-          </div>
+        <div className="flex gap-2">
+          <button
+            type="submit"
+            disabled={loading}
+            className={clsx(
+              "btn-sweep flex-1 sm:flex-none h-10 px-5 rounded-lg flex items-center justify-center gap-2",
+              "text-body font-medium bg-accent text-accent-ink shadow-button",
+              "active:scale-[0.98]",
+              "disabled:opacity-40 disabled:cursor-not-allowed disabled:active:scale-100",
+              "transition-[background-color,transform,opacity] duration-150 ease-out"
+            )}
+          >
+            {loading ? (
+              <>
+                <span className="inline-block w-4 h-4 border-2 border-accent-ink/30 border-t-accent-ink rounded-full animate-spin" />
+                Searching
+              </>
+            ) : (
+              <>
+                <Search size={16} strokeWidth={1.5} />
+                Find leads
+              </>
+            )}
+          </button>
 
-          {/* Mock mode toggle */}
-          <div>
-            <label className="block text-xs font-mono text-amber-500/70 mb-1.5 tracking-widest uppercase opacity-0 select-none">
-              Mode
-            </label>
-            <button
-              type="button"
-              onClick={onToggleMock}
-              title={mockMode ? "Demo mode active — showing sample leads" : "Click for demo mode"}
-              className={clsx(
-                "px-3 py-3 rounded-lg border font-mono text-xs tracking-wider flex items-center gap-1.5 transition-all duration-200",
-                mockMode
-                  ? "bg-amber-500/10 border-amber-500/40 text-amber-400 hover:bg-amber-500/20"
-                  : "bg-bg-card border-bg-border text-slate-500 hover:border-amber-500/30 hover:text-amber-500/70"
-              )}
-            >
-              <Zap size={13} className={mockMode ? "fill-amber-500" : ""} />
-              DEMO
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onToggleMock}
+            aria-pressed={mockMode}
+            title="Use sample leads instead of a live search"
+            className={clsx(
+              "h-10 px-3 rounded-lg border flex items-center gap-2 text-body",
+              "transition-colors duration-150 ease-out",
+              mockMode
+                ? "bg-bg-hover border-line-strong text-fg shadow-highlight"
+                : "bg-bg-raised border-line text-fg-secondary hover:text-fg hover:border-line-strong"
+            )}
+          >
+            <FlaskConical size={16} strokeWidth={1.5} />
+            Demo data
+          </button>
         </div>
       </div>
 
       {mockMode && (
-        <p className="mt-2 text-xs font-mono text-amber-500/60 flex items-center gap-1.5">
-          <Zap size={11} className="fill-amber-500/60" />
-          Demo mode active — showing sample leads instead of running a live search
+        <p className="mt-3 text-caption text-fg-muted">
+          Demo data is on. Searches return sample leads in Austin instead of live results.
         </p>
       )}
     </form>
+  );
+}
+
+/** Bolds the part of a place name that matches what was typed. */
+function Highlight({ text, query }: { text: string; query: string }) {
+  // Compare without accents so "montreal" still marks "Montréal".
+  const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+  const first = query.split(",")[0].trim();
+  const folded = fold(text);
+  const at = first ? folded.indexOf(fold(first)) : -1;
+  // Folding can change length when a name has combining marks; skip highlighting then.
+  if (at < 0 || folded.length !== text.length) return <>{text}</>;
+
+  const end = at + first.length;
+  return (
+    <>
+      {text.slice(0, at)}
+      <span className="text-fg font-medium">{text.slice(at, end)}</span>
+      {text.slice(end)}
+    </>
   );
 }

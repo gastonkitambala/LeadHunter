@@ -78,6 +78,27 @@ export async function fetchSite(rawUrl: string): Promise<AuditSignals> {
 }
 
 /**
+ * Fetches a page's HTML through the same SSRF-guarded redirect handling as the audit.
+ * Returns null for anything that is not a successful HTML response. Never throws.
+ */
+export async function fetchPageHtml(
+  rawUrl: string,
+  timeoutMs = 6000
+): Promise<{ finalUrl: string; html: string } | null> {
+  try {
+    const response = await followRedirects(new URL(normalizeUrl(rawUrl)), AbortSignal.timeout(timeoutMs));
+    const contentType = response.headers.get("content-type") ?? "";
+    if (!response.ok || !(contentType.includes("html") || contentType === "")) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+    return { finalUrl: response.url || rawUrl, html: await readCapped(response) };
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Follows redirects by hand so every hop can be re-checked against the SSRF guard.
  *
  * `redirect: "follow"` would validate only the first URL, leaving a public domain free

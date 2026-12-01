@@ -5,6 +5,8 @@ import { Business } from "@/types";
 const DEMO: Omit<Business, "source">[] = [
   {
     id: "mock_001",
+    lat: 30.2672,
+    lng: -97.7431,
     name: "Tony's Barbershop",
     address: "142 Main St, Austin, TX 78701",
     phone: "(512) 555-0142",
@@ -39,6 +41,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_002",
+    lat: 30.2639,
+    lng: -97.7397,
     name: "Golden Crust Bakery",
     address: "89 Oak Ave, Austin, TX 78702",
     phone: "(512) 555-0189",
@@ -76,6 +80,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_003",
+    lat: 30.3005,
+    lng: -97.7016,
     name: "Riverside Plumbing Co.",
     address: "220 River Rd, Austin, TX 78704",
     phone: "(512) 555-0220",
@@ -113,6 +119,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_004",
+    lat: 30.2378,
+    lng: -97.7798,
     name: "Smile Bright Dental",
     address: "55 Congress Ave, Austin, TX 78701",
     phone: "(512) 555-0055",
@@ -150,6 +158,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_005",
+    lat: 30.2851,
+    lng: -97.728,
     name: "Iron Forge Gym",
     address: "900 Lamar Blvd, Austin, TX 78703",
     phone: "(512) 555-0900",
@@ -187,6 +197,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_006",
+    lat: 30.2496,
+    lng: -97.75,
     name: "Casa Verde Restaurant",
     address: "310 6th St, Austin, TX 78701",
     phone: "(512) 555-0310",
@@ -221,6 +233,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_007",
+    lat: 30.3264,
+    lng: -97.7398,
     name: "QuickFix Auto Repair",
     address: "1450 Airport Blvd, Austin, TX 78702",
     phone: "(512) 555-1450",
@@ -258,6 +272,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_008",
+    lat: 30.2219,
+    lng: -97.7642,
     name: "Petal & Bloom Florist",
     address: "78 South Lamar, Austin, TX 78704",
     phone: "(512) 555-0078",
@@ -295,6 +311,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_009",
+    lat: 30.2747,
+    lng: -97.7114,
     name: "City Lights Electricians",
     address: "500 Burnet Rd, Austin, TX 78756",
     phone: "(512) 555-0500",
@@ -329,6 +347,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_010",
+    lat: 30.3412,
+    lng: -97.7183,
     name: "Mama Rosa's Pizza",
     address: "1100 East 7th St, Austin, TX 78702",
     phone: "(512) 555-1100",
@@ -366,6 +386,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_011",
+    lat: 30.2588,
+    lng: -97.7652,
     name: "Green Thumb Landscaping",
     address: "3200 Manchaca Rd, Austin, TX 78704",
     phone: "(512) 555-3200",
@@ -403,6 +425,8 @@ const DEMO: Omit<Business, "source">[] = [
   },
   {
     id: "mock_012",
+    lat: 30.295,
+    lng: -97.7552,
     name: "Dr. Kim's Veterinary Clinic",
     address: "720 W 34th St, Austin, TX 78705",
     phone: "(512) 555-0720",

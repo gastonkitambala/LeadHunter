@@ -1,7 +1,7 @@
 import { createCache } from "@/lib/cache";
 import { createLimiter, sleep } from "@/lib/rateLimit";
 import { elementToPlace, OverpassElement } from "@/lib/osm/toBusiness";
-import { ResolvedIndustry, TagFilter } from "./industryTags";
+import { SEARCH_TAGS } from "./industryTags";
 import { GeoArea, RawPlace } from "./types";
 
 /**
@@ -20,22 +20,14 @@ const MIRRORS = [
 
 const USER_AGENT =
   "LeadHunter/1.0 (local business lead generation; +https://github.com/leadhunter)";
-const QUERY_TIMEOUT_S = 25;
-const REQUEST_TIMEOUT_MS = 40_000;
-const RESULT_LIMIT = 60;
-const SEARCH_TTL_MS = 60 * 60 * 1000;
-
 /**
- * Categories scanned when free-text input has no tag mapping.
- *
- * A name regex is unindexed, so each category costs a full scan of that category
- * within the bounding box — measured at roughly two seconds each against the public
- * instance. Six categories reliably blew the query's own timeout; these three answer
- * in under seven seconds and cover the long tail that free text is actually for
- * (escape rooms, climbing gyms, board-game cafés). Offices, trades and healthcare are
- * already reachable through the mapped industries, which are far cheaper to query.
+ * A whole-city query is heavy: all of Austin is ~4,900 businesses and took 35-85s on
+ * the public instance in testing. The server-side timeout has to allow for that.
  */
-const NAME_SEARCH_CATEGORIES = ["shop", "amenity", "leisure"];
+const QUERY_TIMEOUT_S = 120;
+const REQUEST_TIMEOUT_MS = 130_000;
+const RESULT_LIMIT = 5000;
+const SEARCH_TTL_MS = 60 * 60 * 1000;
 
 export class OverpassError extends Error {
   constructor(message: string) {
@@ -48,46 +40,33 @@ const limiter = createLimiter(700);
 const cache = createCache<RawPlace[]>(SEARCH_TTL_MS, 200);
 
 /**
- * Builds the Overpass QL query.
+ * Builds the Overpass QL query for every known industry in an area.
  *
- * `nwr` covers nodes, ways and relations, since a business may be mapped as any of the
- * three. `out center tags` gives ways and relations a single representative coordinate
- * instead of their full geometry, which keeps responses small.
+ * One clause per tag key with a value regex (`shop~"^(bakery|florist|...)$"`) rather
+ * than one clause per tag: measured on the public instance, ~45 separate clauses ran
+ * twice as long as eight regex clauses for the same results. `["name"]` drops unnamed
+ * features, which are never leads. `qt` output skips sorting by id, which is cheaper.
  */
-export function buildQuery(area: GeoArea, industry: ResolvedIndustry): string {
+export function buildQuery(area: GeoArea): string {
   const scope = area.bbox
     ? `(${area.bbox.join(",")})`
     : `(around:${area.radiusM},${area.lat},${area.lng})`;
 
-  const clauses = industry.filters.map(
-    (filter) => `  nwr${tagSelector(filter)}${scope};`
+  const clauses = Object.entries(SEARCH_TAGS).map(
+    ([key, values]) => `  nwr["${key}"~"^(${values.join("|")})$"]["name"]${scope};`
   );
-
-  if (clauses.length === 0 && industry.nameRegex) {
-    const nameFilter = `["name"~"${industry.nameRegex}",i]`;
-    for (const key of NAME_SEARCH_CATEGORIES) {
-      clauses.push(`  nwr["${key}"]${nameFilter}${scope};`);
-    }
-  }
-
-  if (clauses.length === 0) {
-    throw new OverpassError("No searchable tags for this industry");
-  }
 
   return [
     `[out:json][timeout:${QUERY_TIMEOUT_S}];`,
     "(",
     ...clauses,
     ");",
-    `out center tags ${RESULT_LIMIT};`,
+    `out tags center qt ${RESULT_LIMIT};`,
   ].join("\n");
 }
 
-export async function searchOverpass(
-  area: GeoArea,
-  industry: ResolvedIndustry
-): Promise<RawPlace[]> {
-  const query = buildQuery(area, industry);
+export async function searchOverpass(area: GeoArea): Promise<RawPlace[]> {
+  const query = buildQuery(area);
 
   const cached = cache.get(query);
   if (cached) return cached;
@@ -106,8 +85,9 @@ export async function searchOverpass(
  */
 const RETRYABLE_STATUS = new Set([429, 502, 503, 504]);
 
-const MAX_ROUNDS = 3;
-const BACKOFF_MS = [0, 1500, 3500];
+// Each attempt can legitimately run for two minutes, so retry less than a small query would.
+const MAX_ROUNDS = 2;
+const BACKOFF_MS = [0, 2000];
 
 /**
  * 429 means we are out of query slots for this IP, not that the server is momentarily
@@ -116,16 +96,31 @@ const BACKOFF_MS = [0, 1500, 3500];
  */
 const RATE_LIMIT_BACKOFF_MS = 6000;
 
+/**
+ * One deadline for the whole search, across every mirror and round. Without it a mirror
+ * that hangs until its own timeout repeats that wait for each retry: three mirrors over
+ * two rounds at two minutes apiece would leave the user watching a spinner for 13 minutes.
+ */
+const TOTAL_BUDGET_MS = 150_000;
+/** Not worth starting an attempt with less time than this left; a city query needs it. */
+const MIN_ATTEMPT_MS = 15_000;
+
 async function runQuery(query: string): Promise<OverpassElement[]> {
   const failures: string[] = [];
+  const deadline = Date.now() + TOTAL_BUDGET_MS;
 
-  for (let round = 0; round < MAX_ROUNDS; round++) {
+  rounds: for (let round = 0; round < MAX_ROUNDS; round++) {
     if (BACKOFF_MS[round] > 0) await sleep(BACKOFF_MS[round]);
 
     let rateLimited = false;
 
     for (const mirror of MIRRORS) {
-      const outcome = await attempt(mirror, query);
+      const remaining = deadline - Date.now();
+      if (remaining < MIN_ATTEMPT_MS) {
+        failures.push("gave up waiting");
+        break rounds;
+      }
+      const outcome = await attempt(mirror, query, Math.min(REQUEST_TIMEOUT_MS, remaining));
 
       if (outcome.ok) return outcome.elements;
 
@@ -150,7 +145,7 @@ type Attempt =
   | { ok: true; elements: OverpassElement[] }
   | { ok: false; reason: string; retryable: boolean; rateLimited?: boolean };
 
-async function attempt(mirror: string, query: string): Promise<Attempt> {
+async function attempt(mirror: string, query: string, timeoutMs: number): Promise<Attempt> {
   try {
     const response = await limiter(() =>
       fetch(mirror, {
@@ -161,7 +156,7 @@ async function attempt(mirror: string, query: string): Promise<Attempt> {
           Accept: "application/json",
         },
         body: new URLSearchParams({ data: query }),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       })
     );
 
@@ -199,12 +194,6 @@ export function parseElements(elements: OverpassElement[]): RawPlace[] {
   }
 
   return places;
-}
-
-function tagSelector(filter: TagFilter): string {
-  return Object.entries(filter)
-    .map(([key, value]) => `["${key}"="${value}"]`)
-    .join("");
 }
 
 function hostOf(url: string): string {

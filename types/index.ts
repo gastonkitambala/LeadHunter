@@ -4,7 +4,11 @@ export type WebsiteStatus =
   | "OUTDATED"
   | "POOR_MOBILE"
   | "NEEDS_WORK"
-  | "DECENT";
+  | "DECENT"
+  /** A chain or franchise location: its website is run by the brand. Not a lead. */
+  | "CHAIN"
+  /** Has a website that the audit has not reached yet. Resolved client-side. */
+  | "PENDING";
 
 export type SortOption =
   | "worst_website"
@@ -37,7 +41,7 @@ export interface WebsiteScore {
 }
 
 /** Where a business record came from. */
-export type BusinessSource = "osm" | "foursquare" | "mock";
+export type BusinessSource = "osm" | "geoapify" | "foursquare" | "mock";
 
 export interface Business {
   id: string;
@@ -45,6 +49,10 @@ export interface Business {
   address: string;
   phone?: string;
   website?: string;
+  /** True when the website was found by domain discovery rather than listed in map data. */
+  websiteDiscovered?: boolean;
+  /** Brand name when this is a chain or franchise location. */
+  chain?: string;
   mapsUrl: string;
   rating?: number;
   reviewCount?: number;
@@ -71,5 +79,7 @@ export interface FilterState {
   sort: SortOption;
   hideContacted: boolean;
   statusFilter: WebsiteStatus | "ALL";
+  /** An industry label from the results, or "ALL". */
+  industry: string;
   minReviews: number;
 }

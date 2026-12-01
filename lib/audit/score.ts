@@ -120,6 +120,57 @@ export function noWebsiteScore(): WebsiteScore {
   };
 }
 
+/** Placeholder for a site the audit has not reached yet; the client resolves it. */
+export function pendingScore(): WebsiteScore {
+  return {
+    status: "PENDING",
+    score: 50,
+    label: "Checking Site",
+    reason: "Website audit in progress",
+  };
+}
+
+/**
+ * Placeholder for a business the map data lists without a website. That is not proof
+ * it has none: the client asks /api/discover to look before calling it a lead.
+ */
+export function unverifiedScore(): WebsiteScore {
+  return {
+    status: "PENDING",
+    score: 50,
+    label: "Finding Site",
+    reason: "Not listed in map data. Checking whether this business has a website",
+  };
+}
+
+/** No website in the map data, and none at any of the domains it would plausibly own. */
+export function noWebsiteFoundScore(checked: number): WebsiteScore {
+  return {
+    status: "NO_WEBSITE",
+    score: 0,
+    label: "No Website",
+    reason: `No website in map data, and none found at ${checked} likely domains for this name. Worth a quick search before pitching`,
+    issues: ["no website found"],
+  };
+}
+
+/**
+ * A chain or franchise location. Its website belongs to the brand, and the local
+ * manager cannot commission one, so it is scored as the weakest possible lead.
+ */
+export function chainScore(brand: string, website?: string): WebsiteScore {
+  const site = website?.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  return {
+    status: "CHAIN",
+    score: 100,
+    label: "Chain Location",
+    reason: site
+      ? `Part of ${brand}. Its website is run by the brand (${site}), so this is not a website lead`
+      : `Part of ${brand}. Its website is run by the brand, so this is not a website lead`,
+    issues: ["chain location"],
+  };
+}
+
 const SOCIAL_PLATFORMS: Record<string, string> = {
   "facebook.com": "Facebook page",
   "fb.com": "Facebook page",
@@ -169,6 +220,8 @@ const STATUS_LABELS = {
   POOR_MOBILE: "Poor Mobile",
   NEEDS_WORK: "Needs Work",
   DECENT: "Decent",
+  CHAIN: "Chain Location",
+  PENDING: "Checking Site",
 } as const;
 
 /**
