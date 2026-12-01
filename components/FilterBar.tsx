@@ -1,8 +1,12 @@
 "use client";
 
 import { SortOption, FilterState, WebsiteStatus } from "@/types";
-import { ArrowUpDown, Eye, EyeOff, Download } from "lucide-react";
+import { ChevronDown, Download } from "lucide-react";
+import { STATUS_CONFIG } from "@/lib/websiteScorer";
+import StatusMarker from "@/components/StatusMarker";
 import clsx from "clsx";
+
+type StatusKey = WebsiteStatus | "ALL";
 
 interface FilterBarProps {
   filter: FilterState;
@@ -11,23 +15,65 @@ interface FilterBarProps {
   shown: number;
   contactedCount: number;
   onExport: () => void;
+  /** Industries present in the results, most common first. */
+  industries: { label: string; count: number }[];
+  /** Leads per status among those matching the industry and contacted filters. */
+  statusCounts?: Partial<Record<StatusKey, number>>;
 }
 
 const SORT_OPTIONS: { value: SortOption; label: string }[] = [
-  { value: "worst_website", label: "Worst Website First" },
-  { value: "most_reviews", label: "Most Reviews" },
-  { value: "highest_rating", label: "Highest Rating" },
-  { value: "alphabetical", label: "A → Z" },
+  { value: "worst_website", label: "Worst website first" },
+  { value: "most_reviews", label: "Most reviews" },
+  { value: "highest_rating", label: "Highest rating" },
+  { value: "alphabetical", label: "A to Z" },
 ];
 
-const STATUS_FILTERS: { value: WebsiteStatus | "ALL"; label: string; dot: string }[] = [
-  { value: "ALL", label: "All", dot: "bg-slate-500" },
-  { value: "NO_WEBSITE", label: "No Website", dot: "bg-red-500" },
-  { value: "BROKEN", label: "Broken", dot: "bg-orange-500" },
-  { value: "OUTDATED", label: "Outdated", dot: "bg-yellow-500" },
-  { value: "POOR_MOBILE", label: "Poor Mobile", dot: "bg-violet-500" },
-  { value: "NEEDS_WORK", label: "Needs Work", dot: "bg-sky-500" },
+const STATUS_FILTERS: StatusKey[] = [
+  "ALL",
+  "NO_WEBSITE",
+  "BROKEN",
+  "OUTDATED",
+  "POOR_MOBILE",
+  "NEEDS_WORK",
 ];
+
+function Select({
+  label,
+  value,
+  onChange,
+  active,
+  children,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  active?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <label
+      className={clsx(
+        "filter-select relative w-full sm:w-auto h-10 pl-3 pr-9 flex items-center gap-2 rounded-lg border cursor-pointer",
+        active ? "border-line-strong bg-bg-hover" : "border-line bg-bg-raised"
+      )}
+    >
+      <span className="text-meta text-fg-muted">{label}</span>
+      <select
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="appearance-none flex-1 sm:flex-none bg-transparent text-caption text-fg focus:outline-none cursor-pointer sm:max-w-[220px] truncate"
+      >
+        {children}
+      </select>
+      <ChevronDown
+        size={14}
+        strokeWidth={1.75}
+        aria-hidden="true"
+        className="absolute right-3 top-1/2 -translate-y-1/2 text-fg-muted pointer-events-none"
+      />
+    </label>
+  );
+}
 
 export default function FilterBar({
   filter,
@@ -36,91 +82,105 @@ export default function FilterBar({
   shown,
   contactedCount,
   onExport,
+  industries,
+  statusCounts,
 }: FilterBarProps) {
   return (
-    <div className="flex flex-col gap-3">
-      {/* Stats row */}
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4 text-xs font-mono">
-          <span className="text-slate-400">
-            <span className="text-amber-400 font-semibold">{shown}</span>
-            <span className="text-slate-600"> / {total}</span>
-            <span className="text-slate-500"> leads</span>
-          </span>
-          {contactedCount > 0 && (
-            <span className="text-emerald-500">
-              {contactedCount} contacted
-            </span>
-          )}
-        </div>
-
-        <button
-          onClick={onExport}
-          className={clsx(
-            "flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-bg-border",
-            "text-xs font-mono text-slate-400 hover:text-amber-400 hover:border-amber-500/30",
-            "transition-all duration-200 bg-bg-card hover:bg-amber-500/5"
-          )}
-        >
-          <Download size={12} />
-          Export CSV
-        </button>
-      </div>
-
-      {/* Filter row */}
-      <div className="flex flex-wrap items-center gap-2">
-        {/* Sort */}
-        <div className="flex items-center gap-1.5 bg-bg-card border border-bg-border rounded-lg px-3 py-1.5">
-          <ArrowUpDown size={12} className="text-amber-500/60" />
-          <select
-            value={filter.sort}
-            onChange={(e) =>
-              onChange({ ...filter, sort: e.target.value as SortOption })
-            }
-            className="bg-transparent text-xs font-mono text-slate-300 focus:outline-none cursor-pointer pr-1"
-          >
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value} className="bg-bg-surface">
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Status filter chips */}
-        <div className="flex flex-wrap gap-1.5">
-          {STATUS_FILTERS.map((s) => (
+    <div className="filter-panel rounded-2xl border border-line bg-bg-card">
+      {/* Status rail: the main filter, one tap per verdict, with live counts */}
+      <div
+        role="group"
+        aria-label="Filter by website status"
+        className="filter-rail flex gap-1 overflow-x-auto px-2 border-b border-line"
+      >
+        {STATUS_FILTERS.map((value) => {
+          const selected = filter.statusFilter === value;
+          const count = statusCounts?.[value];
+          return (
             <button
-              key={s.value}
-              onClick={() => onChange({ ...filter, statusFilter: s.value })}
+              key={value}
+              type="button"
+              onClick={() => onChange({ ...filter, statusFilter: value })}
+              aria-pressed={selected}
               className={clsx(
-                "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono transition-all duration-150",
-                filter.statusFilter === s.value
-                  ? "bg-amber-500/10 border border-amber-500/40 text-amber-400"
-                  : "bg-bg-card border border-bg-border text-slate-500 hover:border-bg-muted hover:text-slate-400"
+                "rail-tab shrink-0 h-12 px-3 flex items-center gap-2 text-caption whitespace-nowrap",
+                selected ? "is-on text-fg" : "text-fg-secondary"
               )}
             >
-              <span className={clsx("w-1.5 h-1.5 rounded-full flex-shrink-0", s.dot)} />
-              {s.label}
+              <StatusMarker severity={value === "ALL" ? "all" : STATUS_CONFIG[value].severity} />
+              {value === "ALL" ? "All leads" : STATUS_CONFIG[value].label}
+              {count !== undefined && (
+                <span className={clsx("font-mono text-meta", selected ? "text-fg-secondary" : "text-fg-muted")}>
+                  {count.toLocaleString()}
+                </span>
+              )}
             </button>
-          ))}
-        </div>
+          );
+        })}
+      </div>
 
-        {/* Hide contacted toggle */}
-        <button
-          onClick={() =>
-            onChange({ ...filter, hideContacted: !filter.hideContacted })
-          }
-          className={clsx(
-            "flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono transition-all duration-150 ml-auto",
-            filter.hideContacted
-              ? "bg-emerald-500/10 border border-emerald-500/30 text-emerald-400"
-              : "bg-bg-card border border-bg-border text-slate-500 hover:text-slate-400"
-          )}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-3 p-3">
+        <Select
+          label="Sort"
+          value={filter.sort}
+          onChange={(v) => onChange({ ...filter, sort: v as SortOption })}
         >
-          {filter.hideContacted ? <EyeOff size={12} /> : <Eye size={12} />}
-          {filter.hideContacted ? "Showing uncontacted" : "Show all"}
+          {SORT_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value} className="bg-bg-raised">
+              {o.label}
+            </option>
+          ))}
+        </Select>
+
+        <Select
+          label="Industry"
+          value={filter.industry}
+          active={filter.industry !== "ALL"}
+          onChange={(v) => onChange({ ...filter, industry: v })}
+        >
+          <option value="ALL" className="bg-bg-raised">
+            All industries
+          </option>
+          {industries.map((i) => (
+            <option key={i.label} value={i.label} className="bg-bg-raised">
+              {i.label} ({i.count.toLocaleString()})
+            </option>
+          ))}
+        </Select>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={filter.hideContacted}
+          onClick={() => onChange({ ...filter, hideContacted: !filter.hideContacted })}
+          className="filter-switch h-10 px-3 flex items-center gap-3 rounded-lg text-caption text-fg-secondary"
+        >
+          <span className={clsx("switch-track", filter.hideContacted && "is-on")} aria-hidden="true">
+            <span className="switch-thumb" />
+          </span>
+          Hide contacted
+          {contactedCount > 0 && (
+            <span className="font-mono text-meta text-fg-muted">{contactedCount}</span>
+          )}
         </button>
+
+        <div className="w-full sm:w-auto sm:ml-auto flex items-center justify-between sm:justify-end gap-4">
+          <p className="text-caption text-fg-secondary" aria-live="polite">
+            <span className="font-mono text-fg">{shown.toLocaleString()}</span>
+            {shown !== total && (
+              <span className="font-mono text-fg-muted"> of {total.toLocaleString()}</span>
+            )}
+            {" shown"}
+          </p>
+          <button
+            type="button"
+            onClick={onExport}
+            className="export-btn h-10 px-3 flex items-center gap-2 rounded-lg border border-line bg-bg-raised text-caption text-fg"
+          >
+            <Download size={15} strokeWidth={1.75} className="export-icon text-fg-muted" />
+            Export CSV
+          </button>
+        </div>
       </div>
     </div>
   );

@@ -6,7 +6,6 @@ import {
   clearOverpassCache,
   OverpassError,
 } from "./overpass";
-import { resolveIndustry } from "./industryTags";
 import { GeoArea } from "./types";
 
 const AREA: GeoArea = {
@@ -19,66 +18,45 @@ const AREA: GeoArea = {
 
 const BOXLESS: GeoArea = { ...AREA, bbox: undefined };
 
+function clauseLines(query: string): string[] {
+  return query.split(/\r?\n/).filter((line) => line.includes("nwr["));
+}
+
 describe("buildQuery", () => {
   it("scopes to the bounding box when one is known", () => {
-    const query = buildQuery(AREA, resolveIndustry("Barbershop"));
+    const query = buildQuery(AREA);
 
-    expect(query).toContain(
-      'nwr["shop"="hairdresser"](30.0986,-97.9383,30.5168,-97.5614);'
-    );
+    expect(query).toContain("(30.0986,-97.9383,30.5168,-97.5614);");
     expect(query).not.toContain("around:");
   });
 
   // Scoping by administrative boundary is more precise, but it makes the public
   // Overpass instance load an area index and time out under normal load.
   it("never uses the expensive area() form", () => {
-    expect(buildQuery(AREA, resolveIndustry("Barbershop"))).not.toContain("area(");
+    expect(buildQuery(AREA)).not.toContain("area(");
   });
 
   it("falls back to a radius when there is no usable box", () => {
-    const query = buildQuery(BOXLESS, resolveIndustry("Barbershop"));
-
-    expect(query).toContain("(around:15000,30.2672,-97.7431)");
+    expect(buildQuery(BOXLESS)).toContain("(around:15000,30.2672,-97.7431)");
   });
 
-  it("emits one clause per tag filter", () => {
-    const query = buildQuery(AREA, resolveIndustry("Barbershop"));
+  it("emits one regex clause per tag key covering every industry", () => {
+    const clauses = clauseLines(buildQuery(AREA));
+    const keys = clauses.map((line) => line.match(/nwr\["(\w+)"/)?.[1]);
 
-    expect(query).toContain('["shop"="hairdresser"]');
-    expect(query).toContain('["craft"="barber"]');
+    expect(new Set(keys).size).toBe(clauses.length);
+    expect(clauses.find((line) => line.includes('nwr["shop"~"^('))).toMatch(/[(|]bakery[|)]/);
+    expect(clauses.find((line) => line.includes('nwr["craft"'))).toContain("plumber");
   });
 
-  it("ANDs the tags within a single filter", () => {
-    const query = buildQuery(AREA, resolveIndustry("Pizza"));
-
-    expect(query).toContain('["amenity"="restaurant"]["cuisine"="pizza"]');
+  it("only asks for named features", () => {
+    for (const clause of clauseLines(buildQuery(AREA))) {
+      expect(clause).toContain('["name"]');
+    }
   });
 
   it("requests center coordinates so ways and relations are usable", () => {
-    expect(buildQuery(AREA, resolveIndustry("Barbershop"))).toContain("out center tags");
-  });
-
-  it("constrains a free-text name search to business categories", () => {
-    const query = buildQuery(AREA, resolveIndustry("escape room"));
-
-    expect(query).toContain('["name"~"escape room",i]');
-    expect(query).toContain('nwr["shop"]');
-    expect(query).toContain('nwr["amenity"]');
-    expect(query).toContain('nwr["leisure"]');
-  });
-
-  // A name regex is unindexed, so each category costs a full scan of the bounding box.
-  // Six categories blew the query's own timeout against the public instance.
-  it("keeps the free-text scan to three categories", () => {
-    const clauses = buildQuery(AREA, resolveIndustry("escape room"))
-      .split(/\r?\n/)
-      .filter((line) => line.includes("nwr["));
-
-    expect(clauses).toHaveLength(3);
-  });
-
-  it("throws when an industry yields nothing searchable", () => {
-    expect(() => buildQuery(AREA, { label: "X", filters: [] })).toThrow(OverpassError);
+    expect(buildQuery(AREA)).toContain("out tags center qt");
   });
 });
 
@@ -133,7 +111,7 @@ describe("searchOverpass", () => {
   it("returns parsed places from the first healthy mirror", async () => {
     global.fetch = vi.fn(async () => withElements("Tony's")) as unknown as typeof fetch;
 
-    const places = await searchOverpass(AREA, resolveIndustry("Barbershop"));
+    const places = await searchOverpass(AREA);
 
     expect(places).toHaveLength(1);
     expect(places[0].name).toBe("Tony's");
@@ -147,7 +125,7 @@ describe("searchOverpass", () => {
       .mockResolvedValueOnce(withElements("Backup"));
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    const places = await searchOverpass(AREA, resolveIndustry("Barbershop"));
+    const places = await searchOverpass(AREA);
 
     expect(places[0].name).toBe("Backup");
     expect(fetchMock).toHaveBeenCalledTimes(2);
@@ -160,7 +138,7 @@ describe("searchOverpass", () => {
       .mockResolvedValueOnce(mockResponse({ elements: [] }));
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    await expect(searchOverpass(AREA, resolveIndustry("Barbershop"))).resolves.toEqual([]);
+    await expect(searchOverpass(AREA)).resolves.toEqual([]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
@@ -175,7 +153,7 @@ describe("searchOverpass", () => {
       .mockResolvedValueOnce(withElements("Eventually"));
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    const places = await searchOverpass(AREA, resolveIndustry("Barbershop"));
+    const places = await searchOverpass(AREA);
 
     expect(places[0].name).toBe("Eventually");
     expect(fetchMock).toHaveBeenCalledTimes(4);
@@ -185,11 +163,25 @@ describe("searchOverpass", () => {
     global.fetch = vi.fn(async () => mockResponse({}, 503)) as unknown as typeof fetch;
 
     await expect(
-      searchOverpass(AREA, resolveIndustry("Barbershop"))
+      searchOverpass(AREA)
     ).rejects.toThrow(OverpassError);
-    // Three mirrors across three rounds, and no more.
-    expect(global.fetch).toHaveBeenCalledTimes(9);
+    // Three mirrors across two rounds, and no more.
+    expect(global.fetch).toHaveBeenCalledTimes(6);
   }, 30_000);
+
+  // A mirror that hangs until its own timeout must not multiply across every mirror and
+  // round: the whole search shares one deadline, so a user waits minutes, not a quarter hour.
+  it("stops retrying once the overall deadline has passed", async () => {
+    let now = 1_000_000;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    global.fetch = vi.fn(async () => {
+      now += 70_000; // each attempt burns 70 seconds before failing
+      throw new Error("The operation was aborted due to timeout");
+    }) as unknown as typeof fetch;
+
+    await expect(searchOverpass(AREA)).rejects.toThrow(OverpassError);
+    expect((global.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls.length).toBeLessThanOrEqual(3);
+  }, 20_000);
 
   // Overpass grants two query slots per IP. A 429 needs a wait long enough for one to
   // be released, not the short backoff that suits a momentarily busy server.
@@ -198,10 +190,10 @@ describe("searchOverpass", () => {
     const started = Date.now();
 
     await expect(
-      searchOverpass(AREA, resolveIndustry("Barbershop"))
+      searchOverpass(AREA)
     ).rejects.toThrow(OverpassError);
 
-    expect(Date.now() - started).toBeGreaterThan(12_000);
+    expect(Date.now() - started).toBeGreaterThan(6_000);
   }, 40_000);
 
   it("fails fast on a rejected query instead of retrying it everywhere", async () => {
@@ -209,7 +201,7 @@ describe("searchOverpass", () => {
     global.fetch = fetchMock as unknown as typeof fetch;
 
     await expect(
-      searchOverpass(AREA, resolveIndustry("Barbershop"))
+      searchOverpass(AREA)
     ).rejects.toThrow(/rejected the query/);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -218,8 +210,8 @@ describe("searchOverpass", () => {
     const fetchMock = vi.fn(async () => mockResponse({ elements: [] }));
     global.fetch = fetchMock as unknown as typeof fetch;
 
-    await searchOverpass(AREA, resolveIndustry("Barbershop"));
-    await searchOverpass(AREA, resolveIndustry("Barbershop"));
+    await searchOverpass(AREA);
+    await searchOverpass(AREA);
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
@@ -227,6 +219,6 @@ describe("searchOverpass", () => {
   it("tolerates a response with no elements key", async () => {
     global.fetch = vi.fn(async () => mockResponse({})) as unknown as typeof fetch;
 
-    await expect(searchOverpass(AREA, resolveIndustry("Barbershop"))).resolves.toEqual([]);
+    await expect(searchOverpass(AREA)).resolves.toEqual([]);
   });
 });

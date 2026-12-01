@@ -33,6 +33,7 @@ interface NominatimResult {
   osm_id?: number;
   boundingbox?: [string, string, string, string];
   addresstype?: string;
+  address?: { country_code?: string };
 }
 
 export class GeocodeError extends Error {
@@ -53,7 +54,7 @@ async function requestGeocode(city: string): Promise<GeoArea> {
   url.searchParams.set("q", city);
   url.searchParams.set("format", "jsonv2");
   url.searchParams.set("limit", "1");
-  url.searchParams.set("addressdetails", "0");
+  url.searchParams.set("addressdetails", "1");
 
   const response = await limiter(() =>
     fetch(url, {
@@ -86,6 +87,7 @@ export function toGeoArea(result: NominatimResult): GeoArea {
     lng: Number(result.lon),
     bbox: box,
     radiusM: radiusFromBoundingBox(box),
+    countryCode: result.address?.country_code?.toLowerCase(),
   };
 }
 

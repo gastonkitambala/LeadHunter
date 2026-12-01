@@ -91,6 +91,18 @@ const WEAKNESS_LINES: Record<WebsiteStatus, Template[]> = {
       text: "I found {name} while looking at {industry} businesses around {city}. No complaints about the site — but there's a gap between visitors and enquiries that's worth a conversation.",
     },
   ],
+  // The audit has not finished yet, so say nothing about the site's quality.
+  PENDING: [
+    {
+      text: "I came across {name} while looking at {industry} businesses in {city}, and had a look at how you show up online.",
+    },
+  ],
+  // Chains are not website leads; this only covers someone pitching one anyway.
+  CHAIN: [
+    {
+      text: "I came across your {city} location while looking at {industry} businesses in the area, and had a few ideas about how this location in particular shows up for local searches.",
+    },
+  ],
 };
 
 const CLOSERS: Template[] = [

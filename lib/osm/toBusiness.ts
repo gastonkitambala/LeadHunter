@@ -1,6 +1,7 @@
 import { Business, WebsiteScore } from "@/types";
 import { RawPlace } from "@/lib/providers/types";
 import { parseOpeningHours } from "./openingHours";
+import { classifyIndustry } from "@/lib/providers/industryTags";
 
 export interface OverpassElement {
   type: "node" | "way" | "relation";
@@ -18,18 +19,32 @@ export interface OverpassElement {
  * returned without a resolvable coordinate.
  */
 export function elementToPlace(element: OverpassElement): RawPlace | null {
-  const tags = element.tags ?? {};
-  const name = tags.name?.trim();
-  if (!name) return null;
-
   const lat = element.lat ?? element.center?.lat;
   const lng = element.lon ?? element.center?.lon;
   if (lat === undefined || lng === undefined) return null;
 
+  return placeFromTags(`osm:${element.type}/${element.id}`, "osm", element.tags ?? {}, lat, lng);
+}
+
+/**
+ * Builds a place from a set of OpenStreetMap tags. Shared by every provider that
+ * hands back OSM tags (Overpass directly, Geoapify via `datasource.raw`).
+ */
+export function placeFromTags(
+  id: string,
+  source: RawPlace["source"],
+  tags: Record<string, string>,
+  lat: number,
+  lng: number
+): RawPlace | null {
+  const name = tags.name?.trim();
+  if (!name) return null;
+
   return {
-    id: `osm:${element.type}/${element.id}`,
-    source: "osm",
+    id,
+    source,
     name,
+    industry: classifyIndustry(tags, name),
     address: buildAddress(tags),
     phone: firstTag(tags, ["phone", "contact:phone", "contact:mobile", "mobile"]),
     website: cleanWebsite(
@@ -38,7 +53,16 @@ export function elementToPlace(element: OverpassElement): RawPlace | null {
     lat,
     lng,
     openingHours: tags.opening_hours?.trim() || undefined,
+    brand: brandFromTags(tags),
   };
+}
+
+/** OSM marks chain locations with brand tags; operator tags cover franchise groups. */
+function brandFromTags(tags: Record<string, string>): RawPlace["brand"] {
+  const name = tags.brand?.trim() || undefined;
+  const wikidata = (tags["brand:wikidata"] ?? tags["operator:wikidata"])?.trim() || undefined;
+  if (!name && !wikidata) return undefined;
+  return { name, wikidata };
 }
 
 function firstTag(
@@ -96,7 +120,8 @@ function cleanWebsite(raw: string | undefined): string | undefined {
 }
 
 export interface BusinessContext {
-  industry: string;
+  /** Used when the place itself carries no classified industry. */
+  industry?: string;
   city: string;
   websiteScore: WebsiteScore;
 }
@@ -122,7 +147,7 @@ export function placeToBusiness(
     hours: hours ?? undefined,
     // Kept so the card can still show something when the tag is unparseable.
     rawHours: hours ? undefined : place.openingHours,
-    industry: context.industry,
+    industry: place.industry ?? context.industry ?? "Local business",
     city: context.city,
     websiteScore: context.websiteScore,
     contacted: false,

@@ -1,9 +1,12 @@
 "use client";
 
-import { useState } from "react";
-import { X, Copy, Check, Sparkles, RefreshCw } from "lucide-react";
+import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { X, Copy, Check, RefreshCw } from "lucide-react";
 import { Business } from "@/types";
 import { generatePitch } from "@/lib/pitchGenerator";
+import { STATUS_CONFIG } from "@/lib/websiteScorer";
+import StatusMarker from "@/components/StatusMarker";
 import clsx from "clsx";
 
 interface PitchModalProps {
@@ -11,9 +14,12 @@ interface PitchModalProps {
   onClose: () => void;
 }
 
+const ICON = { size: 16, strokeWidth: 1.5 } as const;
+
 export default function PitchModal({ business, onClose }: PitchModalProps) {
   const [pitch, setPitch] = useState(() => generatePitch(business));
   const [copied, setCopied] = useState(false);
+  const status = STATUS_CONFIG[business.websiteScore.status];
 
   const regenerate = () => setPitch(generatePitch(business));
 
@@ -23,114 +29,105 @@ export default function PitchModal({ business, onClose }: PitchModalProps) {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  return (
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  // Portalled to <body>: the results section animates in with a transform, which
+  // would otherwise become the containing block for this fixed overlay.
+  return createPortal(
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      {/* Backdrop */}
-      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
+      <div className="absolute inset-0 bg-black/60 animate-fade pointer-events-none" />
 
-      {/* Modal */}
-      <div className="relative w-full max-w-lg bg-bg-surface border border-bg-border rounded-2xl shadow-2xl animate-slide-up overflow-hidden">
-        {/* Amber glow top */}
-        <div className="absolute top-0 left-0 right-0 h-px bg-gradient-to-r from-transparent via-amber-500/50 to-transparent" />
-
-        {/* Header */}
-        <div className="flex items-center justify-between p-5 border-b border-bg-border">
-          <div className="flex items-center gap-2.5">
-            <div className="w-7 h-7 rounded-lg bg-amber-500/10 border border-amber-500/20 flex items-center justify-center">
-              <Sparkles size={14} className="text-amber-500" />
-            </div>
-            <div>
-              <h3 className="font-display font-semibold text-slate-200 text-sm">
-                Cold Pitch
-              </h3>
-              <p className="text-xs font-mono text-slate-500">
-                {business.name}
-              </p>
-            </div>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pitch-title"
+        className="relative w-full max-w-lg bg-bg-card border border-line rounded-2xl shadow-float animate-enter overflow-hidden"
+      >
+        <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4">
+          <div className="min-w-0">
+            <h3 id="pitch-title" className="text-[15px] leading-5 font-medium text-fg">
+              Cold pitch
+            </h3>
+            <p className="text-caption text-fg-secondary truncate">{business.name}</p>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-500 hover:text-slate-300 hover:bg-bg-muted transition-colors"
+            aria-label="Close"
+            className="p-2 -m-1 rounded-lg text-fg-muted hover:text-fg hover:bg-bg-raised transition-colors duration-150 ease-out"
           >
-            <X size={16} />
+            <X {...ICON} />
           </button>
         </div>
 
-        {/* Business info strip */}
-        <div className="px-5 py-3 bg-bg-card border-b border-bg-border flex items-center gap-4 text-xs font-mono">
-          <span className="text-amber-500">{business.industry}</span>
-          <span className="text-slate-600">·</span>
-          <span className="text-slate-400">{business.city}</span>
-          <span className="text-slate-600">·</span>
-          <span className="text-slate-400">
-            {business.websiteScore.label}
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-5 pb-4 text-meta font-mono text-fg-muted">
+          <span>{business.industry}</span>
+          <span>·</span>
+          <span>{business.city}</span>
+          <span>·</span>
+          <span className="flex items-center gap-2 text-fg-secondary">
+            <StatusMarker severity={status.severity} />
+            {status.label}
           </span>
-          {business.rating && (
+          {business.rating !== undefined && (
             <>
-              <span className="text-slate-600">·</span>
-              <span className="text-amber-400">★ {business.rating}</span>
+              <span>·</span>
+              <span>{business.rating.toFixed(1)} rating</span>
             </>
           )}
         </div>
 
-        {/* Pitch text */}
-        <div className="p-5">
+        <div className="px-5">
           <textarea
             value={pitch}
             onChange={(e) => setPitch(e.target.value)}
+            aria-label="Pitch text"
             className={clsx(
-              "w-full h-56 bg-bg-card border border-bg-border rounded-lg",
-              "p-4 text-sm font-mono text-slate-300 leading-relaxed",
-              "focus:outline-none focus:border-amber-500/40 focus:ring-1 focus:ring-amber-500/10",
-              "resize-none transition-all duration-200"
+              "w-full h-60 bg-bg-base border border-line rounded-lg p-4",
+              "text-body leading-[22px] text-fg resize-none",
+              "hover:border-line-strong focus:outline-none focus:border-accent/60",
+              "transition-colors duration-150 ease-out"
             )}
           />
-          <p className="mt-2 text-xs font-mono text-slate-600">
-            Edit to personalize · Fill in [brackets] before sending
+          <p className="mt-2 text-meta text-fg-muted">
+            Fill in the [brackets] before sending
           </p>
         </div>
 
-        {/* Actions */}
-        <div className="flex gap-2.5 px-5 pb-5">
+        <div className="flex gap-2 p-5">
           <button
             onClick={regenerate}
             className={clsx(
-              "flex items-center gap-2 px-4 py-2.5 rounded-lg border border-bg-border",
-              "text-sm font-mono text-slate-400 hover:text-amber-400 hover:border-amber-500/30",
-              "transition-all duration-200 bg-bg-card hover:bg-amber-500/5"
+              "h-10 px-4 flex items-center gap-2 rounded-lg",
+              "text-body text-fg-secondary bg-bg-raised border border-line",
+              "hover:text-fg hover:border-line-strong transition-colors duration-150 ease-out"
             )}
           >
-            <RefreshCw size={13} />
+            <RefreshCw {...ICON} />
             Regenerate
           </button>
 
           <button
             onClick={copyToClipboard}
             className={clsx(
-              "flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg",
-              "text-sm font-mono font-semibold tracking-wide transition-all duration-200",
-              copied
-                ? "bg-emerald-500/10 border border-emerald-500/30 text-emerald-400"
-                : "bg-amber-500 text-bg-base hover:bg-amber-400 shadow-amber-sm"
+              "flex-1 h-10 flex items-center justify-center gap-2 rounded-lg",
+              "text-body font-medium bg-accent text-accent-ink shadow-button",
+              "hover:bg-accent-hover active:scale-[0.98]",
+              "transition-[background-color,transform] duration-150 ease-out"
             )}
           >
-            {copied ? (
-              <>
-                <Check size={14} />
-                Copied to clipboard!
-              </>
-            ) : (
-              <>
-                <Copy size={14} />
-                Copy Pitch
-              </>
-            )}
+            {copied ? <Check {...ICON} /> : <Copy {...ICON} />}
+            {copied ? "Copied" : "Copy pitch"}
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

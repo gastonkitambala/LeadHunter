@@ -16,8 +16,15 @@ export interface RawPlace {
   website?: string;
   lat: number;
   lng: number;
+  /** Industry label from the classifier; places that match no industry are dropped. */
+  industry?: string;
   /** Raw `opening_hours` value, unparsed. */
   openingHours?: string;
+  /**
+   * Set for chain and franchise locations: from OSM's brand tags, or because the same
+   * name recurs across the city.
+   */
+  brand?: { name?: string; wikidata?: string };
   /** Only ever populated by providers that actually have ratings. */
   rating?: number;
   reviewCount?: number;
@@ -39,4 +46,6 @@ export interface GeoArea {
   bbox?: [number, number, number, number];
   /** Fallback search radius in metres when there is no usable bounding box. */
   radiusM: number;
+  /** ISO 3166-1 alpha-2, lowercase. Used to guess a business's domain TLD. */
+  countryCode?: string;
 }
